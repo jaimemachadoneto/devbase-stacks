@@ -17,6 +17,10 @@ name: image
 on:
   workflow_call:
     inputs:
+      runner:
+        description: The runner label. A private repository passes arc-jmn-docker, the home runners. A public repository keeps ubuntu-latest, so a pull request from a fork never runs on the home cluster.
+        type: string
+        default: ubuntu-latest
       image:
         description: The image without a tag, for example ghcr.io/jaimemachadoneto/bank-report.
         type: string
@@ -60,7 +64,7 @@ permissions:
 
 jobs:
   image:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     outputs:
       version: ${{ steps.meta.outputs.version }}
     steps:
@@ -157,7 +161,7 @@ jobs:
   gitops:
     needs: image
     if: inputs.release
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     permissions:
       contents: read
     env:

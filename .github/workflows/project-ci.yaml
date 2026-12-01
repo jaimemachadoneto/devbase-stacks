@@ -15,6 +15,10 @@ name: project-ci
 on:
   workflow_call:
     inputs:
+      runner:
+        description: The runner label. A private repository passes arc-jmn-docker, the home runners. A public repository keeps ubuntu-latest, so a pull request from a fork never runs on the home cluster.
+        type: string
+        default: ubuntu-latest
       setup:
         description: An extra setup command for the project, such as "pnpm install --frozen-lockfile". The stack already installs its own dependencies.
         type: string
@@ -25,7 +29,7 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

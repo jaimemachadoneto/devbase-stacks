@@ -18,6 +18,8 @@ let
   # shell provides -- and a whole major version of drift is normal. Falls back
   # to the shell's gradle for a project with no wrapper checked in.
   gradle = args: "if [ -x ./gradlew ]; then ./gradlew ${args}; else gradle ${args}; fi";
+
+  jdkMajor = lib.versions.major cfg.jdk.version;
 in
 {
   imports = [ ../base.nix ];
@@ -54,6 +56,22 @@ in
       maven.enable = cfg.builder == "maven";
       gradle.enable = cfg.builder == "gradle";
     };
+
+    # jdtls runs on base.java.jdk. If the build asks for a newer Java, jdtls
+    # has no runtime for the build, and it does not find all the references.
+    # The build tool gets its own toolchain, so only jdtls has this problem.
+    enterShell = ''
+      java_want="$(sed -n \
+        -e 's/.*JavaLanguageVersion\.of(\([0-9][0-9]*\)).*/\1/p' \
+        -e 's/.*<maven\.compiler\.release>\([0-9][0-9]*\)<.*/\1/p' \
+        "$DEVENV_ROOT/build.gradle" "$DEVENV_ROOT/build.gradle.kts" "$DEVENV_ROOT/pom.xml" \
+        2>/dev/null | head -n 1)"
+      if [ -n "$java_want" ] && [ "$java_want" -gt ${jdkMajor} ]; then
+        printf '\033[33m!\033[0m the build wants Java %s, the shell JDK is %s: set base.java.jdk = pkgs.jdk%s_headless; in devenv.nix (jdtls runs on this JDK)\n' \
+          "$java_want" ${jdkMajor} "$java_want"
+      fi
+      unset java_want
+    '';
 
     base.commands = lib.mkMerge [
       (lib.mkIf (cfg.builder == "maven") {

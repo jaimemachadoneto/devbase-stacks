@@ -6,13 +6,18 @@ name: go-release
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        description: The runner label. A private repository passes arc-jmn-docker, the home runners. A public repository keeps ubuntu-latest, so a pull request from a fork never runs on the home cluster.
+        type: string
+        default: ubuntu-latest
 
 permissions:
   contents: write
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     steps:
       - name: A release needs a version tag
         run: |

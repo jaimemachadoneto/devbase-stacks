@@ -25,6 +25,61 @@ let
         '';
   };
 
+  # colbymchenry/codegraph (MIT): a code graph of the project in SQLite, for
+  # the context pack of deliver (decision 12 of the development workflow).
+  # The release bundle holds the JavaScript, its node_modules and one native
+  # addon; nixpkgs' Node runs it, so only the addon needs a patch on Linux.
+  # Telemetry is always off (decision 12a).
+  codegraphVersion = "1.6.7";
+  codegraphSrcs = {
+    aarch64-darwin = {
+      name = "darwin-arm64";
+      hash = "sha256-du0INexgXufDVCMlwzrzWOU/dduSgOrh7qZjb2L3VC4=";
+    };
+    x86_64-darwin = {
+      name = "darwin-x64";
+      hash = "sha256-eUjf6kp01jv7aMcACR3onb03LnbEe6nOVv7LAhr6Qw4=";
+    };
+    aarch64-linux = {
+      name = "linux-arm64";
+      hash = "sha256-vBYoocGu1Y2wiXb8v38pfJoWa2oRLAnKCMWIVJxOTew=";
+    };
+    x86_64-linux = {
+      name = "linux-x64";
+      hash = "sha256-VZEL74BTmXxf/QIk6H1lQ6SY8K16wyBFj7M99mIhehY=";
+    };
+  };
+  codegraphSrc =
+    codegraphSrcs.${pkgs.stdenv.hostPlatform.system}
+      or (throw "base.codegraph: no codegraph release for ${pkgs.stdenv.hostPlatform.system}");
+  codegraph = pkgs.stdenv.mkDerivation {
+    pname = "codegraph";
+    version = codegraphVersion;
+    src = pkgs.fetchurl {
+      url = "https://github.com/colbymchenry/codegraph/releases/download/v${codegraphVersion}/codegraph-${codegraphSrc.name}.tar.gz";
+      inherit (codegraphSrc) hash;
+    };
+    nativeBuildInputs = [
+      pkgs.makeWrapper
+    ]
+    ++ lib.optional pkgs.stdenv.isLinux pkgs.autoPatchelfHook;
+    buildInputs = lib.optional pkgs.stdenv.isLinux pkgs.stdenv.cc.cc.lib;
+    dontStrip = true;
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out/lib/codegraph
+      cp -R lib/. $out/lib/codegraph/
+      # The flags of the launcher of the bundle, with nixpkgs' Node.
+      makeWrapper ${pkgs.nodejs_22}/bin/node $out/bin/codegraph \
+        --add-flags "--liftoff-only --disable-warning=ExperimentalWarning --max-semi-space-size=16" \
+        --add-flags "$out/lib/codegraph/dist/bin/codegraph.js" \
+        --set CODEGRAPH_TELEMETRY 0 \
+        --set DO_NOT_TRACK 1
+      runHook postInstall
+    '';
+    meta.license = lib.licenses.mit;
+  };
+
   taskOption =
     verb: description:
     lib.mkOption {
@@ -106,6 +161,11 @@ in
     # Python is a tool here, not a stack: agents and one-off scripts reach for
     # it to do work in projects written in something else entirely. Turn it off
     # in a project that must prove it needs nothing but its own toolchain.
+    # The code graph is optional, and off by default (decision 12). It is
+    # never set up with `codegraph install`, which edits the files of the
+    # agents (decision 12b).
+    codegraph.enable = lib.mkEnableOption "the code graph of colbymchenry/codegraph: the binary, telemetry off, and `codegraph init` one time, so deliver/pack.py adds the impact of a work item";
+
     scriptingPython =
       lib.mkEnableOption "a bare CPython interpreter for ad-hoc scripting, in projects of any language"
       // {
@@ -123,7 +183,8 @@ in
     # gh lets `deploy` follow the CI run it started.
     packages =
       lib.optional (cfg.scriptingPython && !config.languages.python.enable) pkgs.python3
-      ++ lib.optional cfg.release.enable pkgs.gh;
+      ++ lib.optional cfg.release.enable pkgs.gh
+      ++ lib.optional cfg.codegraph.enable codegraph;
 
     # The release script sits beside this module, so a published copy of the
     # module carries it too.
@@ -151,9 +212,28 @@ in
       BASE_STACKS = lib.concatStringsSep "," cfg.stacks;
       BASE_TDD_GUARD = cfg.tddGuard;
       BASE_PRE_COMMIT = lib.concatStringsSep "\n" cfg.preCommit;
+    }
+    // lib.optionalAttrs cfg.codegraph.enable {
+      # pack.py reads it to know that the code graph is on (decision 12d).
+      BASE_CODEGRAPH = "1";
+      CODEGRAPH_TELEMETRY = "0";
+      DO_NOT_TRACK = "1";
     };
 
     enterShell = ''
+      ${lib.optionalString cfg.codegraph.enable ''
+        # One time: build the index. .codegraph/ stays out of git, also with no
+        # line in the .gitignore of the project.
+        if [ ! -d "$DEVENV_ROOT/.codegraph" ] && git -C "$DEVENV_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+          exclude="$(git -C "$DEVENV_ROOT" rev-parse --git-path info/exclude)"
+          case "$exclude" in /*) ;; *) exclude="$DEVENV_ROOT/$exclude" ;; esac
+          mkdir -p "$(dirname "$exclude")"
+          grep -qxF '/.codegraph/' "$exclude" 2>/dev/null || printf '/.codegraph/\n' >>"$exclude"
+          printf '\033[2mcodegraph: building the index one time\033[0m\n'
+          codegraph init --yes --local-only "$DEVENV_ROOT" >"$DEVENV_ROOT/.devenv/codegraph-init.log" 2>&1 ||
+            printf '\033[33mcodegraph init failed: see .devenv/codegraph-init.log\033[0m\n'
+        fi
+      ''}
       if [ -n "''${BASE_STACKS:-}" ]; then
         printf '\033[2m%s\033[0m \033[2m·\033[0m \033[2m%s\033[0m\n' \
           "''${DEVENV_ROOT##*/}" "$BASE_STACKS"
